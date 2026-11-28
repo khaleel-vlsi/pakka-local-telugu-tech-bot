@@ -1,0 +1,37 @@
+name: Pakka Local Telugu Tech Shorts Bot
+on:
+  schedule:
+    - cron: '30 3 * * *'   # 9:00 AM IST
+    - cron: '0 6 * * *'    # 11:30 AM IST
+    - cron: '30 8 * * *'   # 2:00 PM IST
+    - cron: '0 11 * * *'   # 4:30 PM IST
+    - cron: '30 13 * * *'  # 7:00 PM IST
+    - cron: '0 15 * * *'   # 8:30 PM IST
+  workflow_dispatch:
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Telugu fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-core
+      - name: Install dependencies
+        run: pip install google-genai edge-tts requests google-api-python-client google-auth-oauthlib pillow scipy moviepy==1.0.3
+      - name: Run Telugu Tech Shorts Bot
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          YOUTUBE_TOKEN: ${{ secrets.YOUTUBE_TOKEN }}
+        run: python bot.py
+      - name: Save Topic History
+        run: |
+          git config user.name "YT Bot"
+          git config user.email "bot@://github.com"
+          git add history.txt
+          git commit -m "Update Telugu Tech Shorts history" || exit 0
+          git pull --rebase
+          git push
