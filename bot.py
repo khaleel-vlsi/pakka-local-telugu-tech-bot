@@ -16,7 +16,7 @@ from moviepy.editor import (
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 PIXABAY_API_KEY = os.environ["PIXABAY_API_KEY"]
-VOICE = "te-IN-MohanNeural"
+VOICE = "te-IN-MohanNeural"  # Natural native Telugu voice (kept at 0Hz natural pitch so zero robotic distortion)
 
 telugu_fonts = glob.glob("/usr/share/fonts/**/NotoSansTelugu*.ttf", recursive=True)
 FONT_PATH = next(iter(telugu_fonts)) if telugu_fonts else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -25,9 +25,8 @@ print("Using font:", FONT_PATH)
 past_lines = [l.strip() for l in open("history.txt", encoding="utf-8").readlines() if l.strip()] if os.path.exists("history.txt") else []
 past_topics = "\n".join(past_lines[-20:])
 
-# Strict 6-slot category rotation (5 Tech/AI/Mobile slots + only 1 YouTube Growth slot)
 categories = [
-    "BREAKING TECH NEWS & AI UPDATES (summarize one real trending headline below in exciting Telugu)",
+    "BREAKING TECH NEWS & AI UPDATES (summarize one real trending headline below in exciting conversational Telugu)",
     "HIDDEN ANDROID & IPHONE SMARTPHONE SECRET TRICK (practical setting or feature most users don't know)",
     "POWERFUL FREE AI TOOL OR WEBSITE (explain one useful AI tool and how to use it step-by-step)",
     "CYBER SECURITY, WHATSAPP OR APP PRIVACY TRICK (important safety or hidden app feature)",
@@ -37,7 +36,6 @@ categories = [
 chosen_category = categories[len(past_lines) % len(categories)]
 print("Selected Category for this Short:", chosen_category)
 
-# Fetch real-time Technology News headlines from Google News RSS
 live_headlines = ""
 try:
     rss_url = "https://" + "://google.com"
@@ -51,22 +49,28 @@ except Exception as e:
 W, H = 720, 1280
 
 client = genai.Client(api_key=GEMINI_API_KEY)
-prompt = f"""You are the #1 viral Telugu Tech creator for @PakkaLocalTeluguTech.
+prompt = f"""You are a friendly, energetic Telugu Tech YouTuber speaking naturally to viewers in Hyderabad and Vijayawada for @PakkaLocalTeluguTech.
 MANDATORY CATEGORY FOR THIS VIDEO: {chosen_category}
 
-Here are today's live technology news headlines for inspiration (if the category is Tech News/Updates, pick ONE real headline from here and explain it clearly in Telugu):
+Here are today's live technology news headlines:
 {live_headlines}
 
 NEVER repeat any of these past topics:
 {past_topics}
 
+CRITICAL VOICE NATURALNESS RULES FOR "script":
+- Write in casual, everyday spoken Telugu ("వాడుక భాష"), NOT formal bookish/newsreader Telugu!
+- Write common English tech words phonetically in Telugu script so the voice pronounces them smoothly like a real Telugu creator (e.g., use "స్మార్ట్‌ఫోన్", "యాప్", "సెట్టింగ్స్", "అప్‌డేట్", "ట్రిక్", "ఫ్రెండ్స్", "వీడియో", "ఫీచర్" instead of heavy Sanskrit/formal Telugu words).
+- Use natural conversational fillers and pauses with commas, exclamation marks, and ellipses (`...`) so the voice has human rhythm and emotion (e.g., "ఒక్క నిమిషం ఆగండి ఫ్రెండ్స్! మీ ఫోన్‌లో ఈ సీక్రెట్ సెట్టింగ్ మీకు తెలుసా?...").
+- Length: 120 to 135 words (45 to 55 seconds). NO brackets, NO emojis.
+
 Return ONLY valid JSON with these exact keys:
 - "title": catchy Telugu + English viral Shorts title under 52 characters (do NOT include #Shorts)
-- "hook_banner": 2 to 3 bold Telugu words for top header badge matching the exact category (e.g. "లేటెస్ట్ టెక్ న్యూస్", "సీక్రెట్ మొబైల్ ట్రిక్", "కొత్త AI టూల్", or "యూట్యూబ్ గ్రోత్")
+- "hook_banner": 2 to 3 bold Telugu words for top header badge (e.g. "లేటెస్ట్ టెక్ న్యూస్", "సీక్రెట్ మొబైల్ ట్రిక్", "కొత్త AI టూల్")
 - "description": SEO-rich Telugu + English Shorts description with viral hashtags
 - "tags": list of 10 Telugu & English tech tags
-- "keywords": list of 6 dynamic English stock video search queries matching the exact tech topic (e.g. "smartphone app", "artificial intelligence robot", "cyber security lock", "futuristic microchip", "coding laptop", "tech news studio")
-- "script": high-energy, crystal-clear spoken Telugu script of 125 to 135 words (45 to 55 seconds). Start with a shocking 3-second hook! Explain the exact tech news, AI tool, or mobile trick step-by-step in natural conversational Telugu script (తెలుగు లిపి). NO brackets, NO emojis."""
+- "keywords": list of 6 dynamic English stock video search queries matching the exact tech topic
+- "script": natural spoken Telugu script following all rules above."""
 
 pkg = None
 for m in client.models.list():
@@ -85,8 +89,9 @@ if not pkg:
 with open("history.txt", "a", encoding="utf-8") as h:
     h.write(pkg.get("title", "") + "\n")
 
+# Natural 0Hz pitch & gentle +2% pace — eliminates metallic robotic artifacts
 async def make_audio_and_subs():
-    communicate = edge_tts.Communicate(pkg.get("script"), VOICE, rate="+4%", pitch="-6Hz")
+    communicate = edge_tts.Communicate(pkg.get("script"), VOICE, rate="+2%", pitch="+0Hz")
     submaker = edge_tts.SubMaker()
     with open("voice.mp3", "wb") as f:
         async for chunk in communicate.stream():
@@ -203,13 +208,9 @@ final_video.write_videofile("youtube_ready_short.mp4", fps=24, codec="libx264", 
 creds = Credentials.from_authorized_user_info(json.loads(os.environ["YOUTUBE_TOKEN"]))
 youtube = build("youtube", "v3", credentials=creds)
 
-ch_info = youtube.channels().list(part="snippet", mine=True).execute()
-print("Uploading Short to Channel:", next(iter(ch_info.get("items", [{}]))).get("snippet", {}).get("title", "PakkaLocalTeluguTech"))
-
 final_title = (pkg.get("title", "Telugu Tech Update") + " #Shorts")[:98]
 vid_res = youtube.videos().insert(
     part="snippet,status",
     body={
         "snippet": {
             "title": final_title,
-            "description": pkg.get("description", ""),
