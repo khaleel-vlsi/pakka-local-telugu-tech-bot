@@ -1,4 +1,5 @@
 import os, glob, json, asyncio, requests, edge_tts
+import xml.etree.ElementTree as ET
 import numpy as np
 from scipy.io.wavfile import write as write_wav
 from PIL import Image, ImageDraw, ImageFont
@@ -17,29 +18,55 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 PIXABAY_API_KEY = os.environ["PIXABAY_API_KEY"]
 VOICE = "te-IN-MohanNeural"
 
-# Locate official Noto Sans Telugu font on Ubuntu
 telugu_fonts = glob.glob("/usr/share/fonts/**/NotoSansTelugu*.ttf", recursive=True)
 FONT_PATH = next(iter(telugu_fonts)) if telugu_fonts else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 print("Using font:", FONT_PATH)
 
-past_topics = open("history.txt", encoding="utf-8").read() if os.path.exists("history.txt") else ""
+past_lines = [l.strip() for l in open("history.txt", encoding="utf-8").readlines() if l.strip()] if os.path.exists("history.txt") else []
+past_topics = "\n".join(past_lines[-20:])
 
-W, H = 720, 1280  # Full 9:16 Vertical YouTube Shorts format
+# Strict 6-slot category rotation (5 Tech/AI/Mobile slots + only 1 YouTube Growth slot)
+categories = [
+    "BREAKING TECH NEWS & AI UPDATES (summarize one real trending headline below in exciting Telugu)",
+    "HIDDEN ANDROID & IPHONE SMARTPHONE SECRET TRICK (practical setting or feature most users don't know)",
+    "POWERFUL FREE AI TOOL OR WEBSITE (explain one useful AI tool and how to use it step-by-step)",
+    "CYBER SECURITY, WHATSAPP OR APP PRIVACY TRICK (important safety or hidden app feature)",
+    "LATEST GADGETS, SOFTWARE OR FUTURE TECH UPDATE (explain one cool technology update from the headlines below)",
+    "YOUTUBE GROWTH & ALGORITHM SECRET FOR CREATORS (one specific actionable YouTube tip)"
+]
+chosen_category = categories[len(past_lines) % len(categories)]
+print("Selected Category for this Short:", chosen_category)
+
+# Fetch real-time Technology News headlines from Google News RSS
+live_headlines = ""
+try:
+    rss_url = "https://" + "://google.com"
+    rss_xml = requests.get(rss_url, timeout=15).text
+    root = ET.fromstring(rss_xml)
+    titles = [item.find("title").text for item in root.findall(".//item")[:8] if item.find("title") is not None]
+    live_headlines = "\n".join(f"- {t}" for t in titles)
+except Exception as e:
+    print("RSS fetch note:", e)
+
+W, H = 720, 1280
 
 client = genai.Client(api_key=GEMINI_API_KEY)
-prompt = f"""You are the #1 viral Telugu Tech & YouTube Growth creator for @PakkaLocalTeluguTech.
-Invent ONE mind-blowing, next-level Telugu YouTube Short topic alternating between:
-1) Advanced YouTube Growth / Algorithm / Monetization secrets for creators, OR
-2) Latest AI tools, hidden smartphone tricks, and breaking technology news.
-Never repeat these past topics: {past_topics[-1500:]}
+prompt = f"""You are the #1 viral Telugu Tech creator for @PakkaLocalTeluguTech.
+MANDATORY CATEGORY FOR THIS VIDEO: {chosen_category}
+
+Here are today's live technology news headlines for inspiration (if the category is Tech News/Updates, pick ONE real headline from here and explain it clearly in Telugu):
+{live_headlines}
+
+NEVER repeat any of these past topics:
+{past_topics}
 
 Return ONLY valid JSON with these exact keys:
-- "title": catchy Telugu + English viral Shorts title under 52 characters (do NOT include #Shorts, code adds it)
-- "hook_banner": 2 to 3 bold Telugu words for top header badge (e.g. "సీక్రెట్ టెక్ ట్రిక్" or "యూట్యూబ్ గ్రోత్ హ్యాక్")
+- "title": catchy Telugu + English viral Shorts title under 52 characters (do NOT include #Shorts)
+- "hook_banner": 2 to 3 bold Telugu words for top header badge matching the exact category (e.g. "లేటెస్ట్ టెక్ న్యూస్", "సీక్రెట్ మొబైల్ ట్రిక్", "కొత్త AI టూల్", or "యూట్యూబ్ గ్రోత్")
 - "description": SEO-rich Telugu + English Shorts description with viral hashtags
-- "tags": list of 10 Telugu & English tech/YouTube growth tags
-- "keywords": list of 6 dynamic English stock video search queries (e.g. "smartphone technology", "futuristic neon", "youtube creator studio", "artificial intelligence", "coding screen", "cyberpunk city")
-- "script": high-energy, fast-paced, crystal-clear spoken Telugu script of 125 to 135 words (strictly 45 to 55 seconds when spoken). Start with a shocking 3-second hook! Explain the trick step-by-step in natural conversational Telugu script (తెలుగు లిపి). Use commas and full stops for punchy delivery. NO brackets, NO emojis."""
+- "tags": list of 10 Telugu & English tech tags
+- "keywords": list of 6 dynamic English stock video search queries matching the exact tech topic (e.g. "smartphone app", "artificial intelligence robot", "cyber security lock", "futuristic microchip", "coding laptop", "tech news studio")
+- "script": high-energy, crystal-clear spoken Telugu script of 125 to 135 words (45 to 55 seconds). Start with a shocking 3-second hook! Explain the exact tech news, AI tool, or mobile trick step-by-step in natural conversational Telugu script (తెలుగు లిపి). NO brackets, NO emojis."""
 
 pkg = None
 for m in client.models.list():
@@ -58,7 +85,6 @@ if not pkg:
 with open("history.txt", "a", encoding="utf-8") as h:
     h.write(pkg.get("title", "") + "\n")
 
-# Deep Bass Voiceover (-6Hz pitch for rich bass + +4% energetic tech pacing)
 async def make_audio_and_subs():
     communicate = edge_tts.Communicate(pkg.get("script"), VOICE, rate="+4%", pitch="-6Hz")
     submaker = edge_tts.SubMaker()
@@ -76,7 +102,6 @@ voice_audio = AudioFileClip("voice.mp3")
 target_duration = min(voice_audio.duration, 58.0)
 voice_audio = voice_audio.subclip(0, target_duration)
 
-# Modern Tech Bassline & Synth Pulse Background Music (11% volume)
 def generate_tech_bgm(duration_sec, filename="tech_bgm.wav"):
     sr = 22050
     t = np.linspace(0, duration_sec, int(sr * duration_sec), endpoint=False)
@@ -95,7 +120,6 @@ def generate_tech_bgm(duration_sec, filename="tech_bgm.wav"):
 generate_tech_bgm(target_duration)
 final_audio = CompositeAudioClip([voice_audio, AudioFileClip("tech_bgm.wav")])
 
-# Pull Fast-Paced HD Tech Clips & Crop to 9:16 Vertical Shorts
 clips, total_vid_time, clip_count = [], 0, 0
 base_endpoint = "/".join(["https:/", "pixabay.com", "api", "videos"]) + "/"
 for kw in pkg.get("keywords", ["smartphone technology", "artificial intelligence", "coding screen", "neon futuristic"]):
@@ -122,11 +146,10 @@ for kw in pkg.get("keywords", ["smartphone technology", "artificial intelligence
 
 base_video = concatenate_videoclips(clips, method="compose").subclip(0, target_duration)
 
-# Top Hook Header Banner
 top_banner = Image.new("RGBA", (W, 110), (210, 25, 25, 230))
 bd = ImageDraw.Draw(top_banner)
 font_top = ImageFont.truetype(FONT_PATH, 42)
-bd.text((W // 2, 55), pkg.get("hook_banner", "సీక్రెట్ టెక్ ట్రిక్"), fill=(255, 255, 255, 255), font=font_top, anchor="mm")
+bd.text((W // 2, 55), pkg.get("hook_banner", "లేటెస్ట్ టెక్ న్యూస్"), fill=(255, 255, 255, 255), font=font_top, anchor="mm")
 top_banner.save("top_banner.png")
 top_clip = ImageClip("top_banner.png").set_start(0).set_duration(target_duration).set_position(("center", 85))
 
@@ -183,26 +206,10 @@ youtube = build("youtube", "v3", credentials=creds)
 ch_info = youtube.channels().list(part="snippet", mine=True).execute()
 print("Uploading Short to Channel:", next(iter(ch_info.get("items", [{}]))).get("snippet", {}).get("title", "PakkaLocalTeluguTech"))
 
-final_title = (pkg.get("title", "Telugu Tech Trick") + " #Shorts")[:98]
+final_title = (pkg.get("title", "Telugu Tech Update") + " #Shorts")[:98]
 vid_res = youtube.videos().insert(
     part="snippet,status",
     body={
         "snippet": {
             "title": final_title,
             "description": pkg.get("description", ""),
-            "tags": pkg.get("tags", []),
-            "categoryId": "28"
-        },
-        "status": {"privacyStatus": "public"}
-    },
-    media_body=MediaFileUpload("youtube_ready_short.mp4", chunksize=-1, resumable=True)
-).execute()
-
-vid_id = vid_res.get("id")
-youtube.captions().insert(
-    part="snippet",
-    body={"snippet": {"videoId": vid_id, "language": "te", "name": "Telugu", "isDraft": False}},
-    media_body=MediaFileUpload("captions.srt", mimetype="application/octet-stream")
-).execute()
-
-print("PUBLISHED TELUGU TECH SHORT:", vid_id)
