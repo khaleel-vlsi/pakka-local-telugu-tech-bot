@@ -16,7 +16,7 @@ from moviepy.editor import (
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 PIXABAY_API_KEY = os.environ["PIXABAY_API_KEY"]
-VOICE = "te-IN-MohanNeural"  # Natural native Telugu voice (kept at 0Hz natural pitch so zero robotic distortion)
+VOICE = "te-IN-MohanNeural"
 
 telugu_fonts = glob.glob("/usr/share/fonts/**/NotoSansTelugu*.ttf", recursive=True)
 FONT_PATH = next(iter(telugu_fonts)) if telugu_fonts else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -61,7 +61,7 @@ NEVER repeat any of these past topics:
 CRITICAL VOICE NATURALNESS RULES FOR "script":
 - Write in casual, everyday spoken Telugu ("వాడుక భాష"), NOT formal bookish/newsreader Telugu!
 - Write common English tech words phonetically in Telugu script so the voice pronounces them smoothly like a real Telugu creator (e.g., use "స్మార్ట్‌ఫోన్", "యాప్", "సెట్టింగ్స్", "అప్‌డేట్", "ట్రిక్", "ఫ్రెండ్స్", "వీడియో", "ఫీచర్" instead of heavy Sanskrit/formal Telugu words).
-- Use natural conversational fillers and pauses with commas, exclamation marks, and ellipses (`...`) so the voice has human rhythm and emotion (e.g., "ఒక్క నిమిషం ఆగండి ఫ్రెండ్స్! మీ ఫోన్‌లో ఈ సీక్రెట్ సెట్టింగ్ మీకు తెలుసా?...").
+- Use natural conversational fillers and pauses with commas, exclamation marks, and ellipses (`...`) so the voice has human rhythm and emotion.
 - Length: 120 to 135 words (45 to 55 seconds). NO brackets, NO emojis.
 
 Return ONLY valid JSON with these exact keys:
@@ -89,7 +89,6 @@ if not pkg:
 with open("history.txt", "a", encoding="utf-8") as h:
     h.write(pkg.get("title", "") + "\n")
 
-# Natural 0Hz pitch & gentle +2% pace — eliminates metallic robotic artifacts
 async def make_audio_and_subs():
     communicate = edge_tts.Communicate(pkg.get("script"), VOICE, rate="+2%", pitch="+0Hz")
     submaker = edge_tts.SubMaker()
@@ -130,7 +129,7 @@ base_endpoint = "/".join(["https:/", "pixabay.com", "api", "videos"]) + "/"
 for kw in pkg.get("keywords", ["smartphone technology", "artificial intelligence", "coding screen", "neon futuristic"]):
     if total_vid_time >= target_duration:
         break
-    res = requests.get(base_endpoint, params={"key": PIXABAY_API_KEY, "q": kw, "per_page": 4}).json()
+    res = requests.get(base_endpoint, params=dict(key=PIXABAY_API_KEY, q=kw, per_page=4)).json()
     for v in res.get("hits", []):
         if total_vid_time >= target_duration:
             break
@@ -209,8 +208,18 @@ creds = Credentials.from_authorized_user_info(json.loads(os.environ["YOUTUBE_TOK
 youtube = build("youtube", "v3", credentials=creds)
 
 final_title = (pkg.get("title", "Telugu Tech Update") + " #Shorts")[:98]
+snippet_data = dict(
+    title=final_title,
+    description=pkg.get("description", ""),
+    tags=pkg.get("tags", []),
+    categoryId="28"
+)
+status_data = dict(privacyStatus="public")
+upload_body = dict(snippet=snippet_data, status=status_data)
+
 vid_res = youtube.videos().insert(
     part="snippet,status",
-    body={
-        "snippet": {
-            "title": final_title,
+    body=upload_body,
+    media_body=MediaFileUpload("youtube_ready_short.mp4", chunksize=-1, resumable=True)
+).execute()
+
