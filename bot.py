@@ -1,0 +1,208 @@
+import os, glob, json, asyncio, requests, edge_tts
+import numpy as np
+from scipy.io.wavfile import write as write_wav
+from PIL import Image, ImageDraw, ImageFont
+Image.ANTIALIAS = Image.LANCZOS
+
+from google import genai
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+from moviepy.editor import (
+    VideoFileClip, AudioFileClip, ImageClip,
+    CompositeVideoClip, CompositeAudioClip, concatenate_videoclips
+)
+
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+PIXABAY_API_KEY = os.environ["PIXABAY_API_KEY"]
+VOICE = "te-IN-MohanNeural"
+
+# Locate official Noto Sans Telugu font on Ubuntu
+telugu_fonts = glob.glob("/usr/share/fonts/**/NotoSansTelugu*.ttf", recursive=True)
+FONT_PATH = next(iter(telugu_fonts)) if telugu_fonts else "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+print("Using font:", FONT_PATH)
+
+past_topics = open("history.txt", encoding="utf-8").read() if os.path.exists("history.txt") else ""
+
+W, H = 720, 1280  # Full 9:16 Vertical YouTube Shorts format
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+prompt = f"""You are the #1 viral Telugu Tech & YouTube Growth creator for @PakkaLocalTeluguTech.
+Invent ONE mind-blowing, next-level Telugu YouTube Short topic alternating between:
+1) Advanced YouTube Growth / Algorithm / Monetization secrets for creators, OR
+2) Latest AI tools, hidden smartphone tricks, and breaking technology news.
+Never repeat these past topics: {past_topics[-1500:]}
+
+Return ONLY valid JSON with these exact keys:
+- "title": catchy Telugu + English viral Shorts title under 52 characters (do NOT include #Shorts, code adds it)
+- "hook_banner": 2 to 3 bold Telugu words for top header badge (e.g. "సీక్రెట్ టెక్ ట్రిక్" or "యూట్యూబ్ గ్రోత్ హ్యాక్")
+- "description": SEO-rich Telugu + English Shorts description with viral hashtags
+- "tags": list of 10 Telugu & English tech/YouTube growth tags
+- "keywords": list of 6 dynamic English stock video search queries (e.g. "smartphone technology", "futuristic neon", "youtube creator studio", "artificial intelligence", "coding screen", "cyberpunk city")
+- "script": high-energy, fast-paced, crystal-clear spoken Telugu script of 125 to 135 words (strictly 45 to 55 seconds when spoken). Start with a shocking 3-second hook! Explain the trick step-by-step in natural conversational Telugu script (తెలుగు లిపి). Use commas and full stops for punchy delivery. NO brackets, NO emojis."""
+
+pkg = None
+for m in client.models.list():
+    if "gemini" in m.name and "flash" in m.name and "image" not in m.name and "audio" not in m.name:
+        try:
+            raw = client.models.generate_content(model=m.name, contents=prompt).text
+            clean_json = raw.strip().removeprefix("```json").removesuffix("```").strip()
+            pkg = json.loads(clean_json)
+            break
+        except Exception:
+            continue
+
+if not pkg:
+    raise RuntimeError("Gemini busy; will retry next scheduled run.")
+
+with open("history.txt", "a", encoding="utf-8") as h:
+    h.write(pkg.get("title", "") + "\n")
+
+# Deep Bass Voiceover (-6Hz pitch for rich bass + +4% energetic tech pacing)
+async def make_audio_and_subs():
+    communicate = edge_tts.Communicate(pkg.get("script"), VOICE, rate="+4%", pitch="-6Hz")
+    submaker = edge_tts.SubMaker()
+    with open("voice.mp3", "wb") as f:
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio":
+                f.write(chunk.get("data"))
+            elif chunk.get("type") == "WordBoundary":
+                submaker.feed(chunk)
+    with open("captions.srt", "w", encoding="utf-8") as srt:
+        srt.write(submaker.get_srt())
+
+asyncio.run(make_audio_and_subs())
+voice_audio = AudioFileClip("voice.mp3")
+target_duration = min(voice_audio.duration, 58.0)
+voice_audio = voice_audio.subclip(0, target_duration)
+
+# Modern Tech Bassline & Synth Pulse Background Music (11% volume)
+def generate_tech_bgm(duration_sec, filename="tech_bgm.wav"):
+    sr = 22050
+    t = np.linspace(0, duration_sec, int(sr * duration_sec), endpoint=False)
+    bass_notes = [65.41, 73.42, 82.41, 55.0]
+    beat_len = 0.5
+    wave = np.zeros_like(t)
+    for i, start in enumerate(np.arange(0, duration_sec, beat_len)):
+        mask = (t >= start) & (t < start + beat_len)
+        local_t = t[mask] - start
+        freq = bass_notes[(i // 4) % len(bass_notes)]
+        pulse = np.exp(-local_t * 5.5) * np.sin(2 * np.pi * freq * local_t)
+        shimmer = 0.25 * np.sin(2 * np.pi * (freq * 4) * local_t) * np.sin(np.pi * np.minimum(local_t / beat_len, 1.0))
+        wave[mask] = pulse + shimmer
+    write_wav(filename, sr, np.int16(wave * 0.11 * 32767))
+
+generate_tech_bgm(target_duration)
+final_audio = CompositeAudioClip([voice_audio, AudioFileClip("tech_bgm.wav")])
+
+# Pull Fast-Paced HD Tech Clips & Crop to 9:16 Vertical Shorts
+clips, total_vid_time, clip_count = [], 0, 0
+base_endpoint = "/".join(["https:/", "pixabay.com", "api", "videos"]) + "/"
+for kw in pkg.get("keywords", ["smartphone technology", "artificial intelligence", "coding screen", "neon futuristic"]):
+    if total_vid_time >= target_duration:
+        break
+    res = requests.get(base_endpoint, params={"key": PIXABAY_API_KEY, "q": kw, "per_page": 4}).json()
+    for v in res.get("hits", []):
+        if total_vid_time >= target_duration:
+            break
+        vids = v.get("videos", {})
+        vid_url = vids.get("medium", {}).get("url") or vids.get("small", {}).get("url")
+        if not vid_url:
+            continue
+        fname = f"clip_{clip_count}.mp4"
+        with open(fname, "wb") as f:
+            f.write(requests.get(vid_url).content)
+        raw_clip = VideoFileClip(fname).without_audio()
+        raw_clip = raw_clip.subclip(0, min(raw_clip.duration, 4.5))
+        clip = raw_clip.resize(height=H)
+        clip = clip.crop(x_center=clip.w / 2, width=W, height=H)
+        clips.append(clip)
+        total_vid_time += clip.duration
+        clip_count += 1
+
+base_video = concatenate_videoclips(clips, method="compose").subclip(0, target_duration)
+
+# Top Hook Header Banner
+top_banner = Image.new("RGBA", (W, 110), (210, 25, 25, 230))
+bd = ImageDraw.Draw(top_banner)
+font_top = ImageFont.truetype(FONT_PATH, 42)
+bd.text((W // 2, 55), pkg.get("hook_banner", "సీక్రెట్ టెక్ ట్రిక్"), fill=(255, 255, 255, 255), font=font_top, anchor="mm")
+top_banner.save("top_banner.png")
+top_clip = ImageClip("top_banner.png").set_start(0).set_duration(target_duration).set_position(("center", 85))
+
+def srt_time_to_sec(t):
+    h, m, s_ms = t.split(":")
+    s, ms = s_ms.split(",")
+    return int(h)*3600 + int(m)*60 + int(s) + int(ms)/1000.0
+
+with open("captions.srt", "r", encoding="utf-8") as f:
+    blocks = f.read().strip().split("\n\n")
+
+sub_clips = [base_video, top_clip]
+font_sub = ImageFont.truetype(FONT_PATH, 40)
+
+for idx, b in enumerate(blocks):
+    lines = b.split("\n")
+    if len(lines) >= 3:
+        it = iter(lines)
+        next(it)
+        timestamp_line = next(it)
+        text = " ".join(it).strip()
+        if "-->" in timestamp_line and text:
+            start_str, end_str = timestamp_line.split("-->")
+            start_s = srt_time_to_sec(start_str.strip())
+            end_s = min(srt_time_to_sec(end_str.strip()), target_duration)
+            if end_s <= start_s:
+                continue
+            cap_img = Image.new("RGBA", (W, 130), (0, 0, 0, 200))
+            d = ImageDraw.Draw(cap_img)
+            d.text(
+                (W // 2, 65),
+                text[:38],
+                fill=(255, 230, 50, 255),
+                font=font_sub,
+                anchor="mm",
+                stroke_width=2,
+                stroke_fill=(0, 0, 0, 255)
+            )
+            cap_path = f"sub_{idx}.png"
+            cap_img.save(cap_path)
+            sub_clips.append(
+                ImageClip(cap_path)
+                .set_start(start_s)
+                .set_duration(end_s - start_s)
+                .set_position(("center", 900))
+            )
+
+final_video = CompositeVideoClip(sub_clips).set_audio(final_audio)
+final_video.write_videofile("youtube_ready_short.mp4", fps=24, codec="libx264", audio_codec="aac")
+
+creds = Credentials.from_authorized_user_info(json.loads(os.environ["YOUTUBE_TOKEN"]))
+youtube = build("youtube", "v3", credentials=creds)
+
+ch_info = youtube.channels().list(part="snippet", mine=True).execute()
+print("Uploading Short to Channel:", next(iter(ch_info.get("items", [{}]))).get("snippet", {}).get("title", "PakkaLocalTeluguTech"))
+
+final_title = (pkg.get("title", "Telugu Tech Trick") + " #Shorts")[:98]
+vid_res = youtube.videos().insert(
+    part="snippet,status",
+    body={
+        "snippet": {
+            "title": final_title,
+            "description": pkg.get("description", ""),
+            "tags": pkg.get("tags", []),
+            "categoryId": "28"
+        },
+        "status": {"privacyStatus": "public"}
+    },
+    media_body=MediaFileUpload("youtube_ready_short.mp4", chunksize=-1, resumable=True)
+).execute()
+
+vid_id = vid_res.get("id")
+youtube.captions().insert(
+    part="snippet",
+    body={"snippet": {"videoId": vid_id, "language": "te", "name": "Telugu", "isDraft": False}},
+    media_body=MediaFileUpload("captions.srt", mimetype="application/octet-stream")
+).execute()
+
+print("PUBLISHED TELUGU TECH SHORT:", vid_id)
